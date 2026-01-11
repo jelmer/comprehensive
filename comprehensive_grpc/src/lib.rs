@@ -136,71 +136,81 @@
 
 #![warn(missing_docs)]
 
-use std::sync::Arc;
-use thiserror::Error;
-
+#[cfg(feature = "grpc")]
 pub mod client;
+#[cfg(feature = "grpc")]
 pub mod server;
 
+#[cfg(feature = "grpc")]
 mod metrics;
 
-#[cfg(feature = "tls")]
+#[cfg(all(feature = "grpc", feature = "tls"))]
 mod incoming;
-#[cfg(all(test, feature = "tls"))]
+#[cfg(all(test, feature = "grpc", feature = "tls"))]
 mod tls_test;
 
-/// Trait which can be derived to create a [`Resource`] already attached to
-/// the server and provided with an implementation. The implementation must
-/// itself implement both the [`Resource`] trait and the codegen'd trait for
-/// the RPC service.
-///
-/// See the crate-level documentation for how to derive.
-///
-/// [`Resource`]: comprehensive::v1::Resource
-pub trait GrpcService {
-    /// The gRPC server will call this method on every discovered
-    /// [`GrpcService`] to request the service to install itself in the server.
-    fn add_to_server(
-        self: Arc<Self>,
-        server: &mut server::GrpcServiceAdder,
-    ) -> Result<(), ComprehensiveGrpcError>;
+#[cfg(feature = "grpc")]
+mod grpc_impl {
+    use std::sync::Arc;
+    use thiserror::Error;
+
+    /// Trait which can be derived to create a [`Resource`] already attached to
+    /// the server and provided with an implementation. The implementation must
+    /// itself implement both the [`Resource`] trait and the codegen'd trait for
+    /// the RPC service.
+    ///
+    /// See the crate-level documentation for how to derive.
+    ///
+    /// [`Resource`]: comprehensive::v1::Resource
+    pub trait GrpcService {
+        /// The gRPC server will call this method on every discovered
+        /// [`GrpcService`] to request the service to install itself in the server.
+        fn add_to_server(
+            self: Arc<Self>,
+            server: &mut crate::server::GrpcServiceAdder,
+        ) -> Result<(), ComprehensiveGrpcError>;
+    }
+
+    /// Error type returned by various Comprehensive gRPC functions
+    #[derive(Debug, Error)]
+    pub enum ComprehensiveGrpcError {
+        /// Wrapper for [`std::io::Error`].
+        #[error("{0}")]
+        IOError(#[from] std::io::Error),
+        /// An error from [`tonic`].
+        #[error("{0}")]
+        TonicTransportError(#[from] tonic::transport::Error),
+        /// Indicates an attempt to add a gRPC service without supplying its
+        /// service descriptor first. Descriptors must be registered using
+        /// [`GrpcServiceAdder::register_encoded_file_descriptor_set`] before calling
+        /// [`GrpcServiceAdder::add_service`] to add the service. The reason this is
+        /// an error is to help encourage server reflection (which is a valuable
+        /// diagnostic tool) to be always available for every service.
+        /// Unfortunately Tonic does not currently attach service descriptors to
+        /// service traits so that this can be done automatically.
+        ///
+        /// To decline server reflection, call
+        /// [`GrpcServiceAdder::disable_grpc_reflection`]
+        /// before [`GrpcServiceAdder::add_service`] instead.
+        ///
+        /// [`GrpcServiceAdder::add_service`]: crate::server::GrpcServiceAdder::add_service
+        /// [`GrpcServiceAdder::disable_grpc_reflection`]: crate::server::GrpcServiceAdder::disable_grpc_reflection
+        /// [`GrpcServiceAdder::register_encoded_file_descriptor_set`]: crate::server::GrpcServiceAdder::register_encoded_file_descriptor_set
+        #[error(
+            "No file descriptor set registered covering {0}. Register one with register_encoded_file_descriptor_set or call disable_reflection."
+        )]
+        NoServiceDescriptor(&'static str),
+        /// gRPCs serving is requested but no TLS parameters are available.
+        #[cfg(feature = "tls")]
+        #[error("gRPCs serving is requested but no TLS parameters are available")]
+        NoTlsProvider,
+    }
 }
 
-/// Error type returned by various Comprehensive gRPC functions
-#[derive(Debug, Error)]
-pub enum ComprehensiveGrpcError {
-    /// Wrapper for [`std::io::Error`].
-    #[error("{0}")]
-    IOError(#[from] std::io::Error),
-    /// An error from [`tonic`].
-    #[error("{0}")]
-    TonicTransportError(#[from] tonic::transport::Error),
-    /// Indicates an attempt to add a gRPC service without supplying its
-    /// service descriptor first. Descriptors must be registered using
-    /// [`GrpcServiceAdder::register_encoded_file_descriptor_set`] before calling
-    /// [`GrpcServiceAdder::add_service`] to add the service. The reason this is
-    /// an error is to help encourage server reflection (which is a valuable
-    /// diagnostic tool) to be always available for every service.
-    /// Unfortunately Tonic does not currently attach service descriptors to
-    /// service traits so that this can be done automatically.
-    ///
-    /// To decline server reflection, call
-    /// [`GrpcServiceAdder::disable_grpc_reflection`]
-    /// before [`GrpcServiceAdder::add_service`] instead.
-    ///
-    /// [`GrpcServiceAdder::add_service`]: server::GrpcServiceAdder::add_service
-    /// [`GrpcServiceAdder::disable_grpc_reflection`]: server::GrpcServiceAdder::disable_grpc_reflection
-    /// [`GrpcServiceAdder::register_encoded_file_descriptor_set`]: server::GrpcServiceAdder::register_encoded_file_descriptor_set
-    #[error(
-        "No file descriptor set registered covering {0}. Register one with register_encoded_file_descriptor_set or call disable_reflection."
-    )]
-    NoServiceDescriptor(&'static str),
-    /// gRPCs serving is requested but no TLS parameters are available.
-    #[cfg(feature = "tls")]
-    #[error("gRPCs serving is requested but no TLS parameters are available")]
-    NoTlsProvider,
-}
+#[cfg(feature = "grpc")]
+pub use grpc_impl::{ComprehensiveGrpcError, GrpcService};
 
+#[cfg(feature = "grpc")]
 pub use comprehensive_macros::GrpcClient;
 
 // This is necessary for using the macros defined in comprehensive_macros

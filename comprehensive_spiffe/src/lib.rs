@@ -6,32 +6,42 @@
 // https://github.com/rust-lang/rust/pull/132833
 #![allow(clippy::collapsible_if)]
 
+#[cfg(feature = "grpc")]
 use backoff::ExponentialBackoffBuilder;
+#[cfg(feature = "grpc")]
 use backoff::backoff::Backoff;
 use comprehensive::ResourceDependencies;
 use comprehensive::v1::{AssemblyRuntime, Resource, resource};
-#[cfg(not(test))]
+#[cfg(all(not(test), feature = "grpc"))]
 use comprehensive_grpc::GrpcClient;
+#[cfg(feature = "grpc")]
 use comprehensive_grpc::client::GrpcClientResourceDefaults;
 use comprehensive_tls::api::{
     IdentityHints, LatestValueStream, TlsConfigInstance, TlsConfigProvider,
     VerifyExpectedIdentityResult, rustls, rustls_pki_types, x509_parser,
 };
+#[cfg(feature = "grpc")]
 use futures::{SinkExt, Stream, StreamExt};
 use http::Uri;
+#[cfg(feature = "grpc")]
 use itertools::Itertools;
+#[cfg(feature = "grpc")]
 use rustls::crypto::CryptoProvider;
 use rustls::sign::CertifiedKey;
 use rustls::{DistinguishedName, RootCertStore};
 use rustls_pki_types::{CertificateDer, TrustAnchor};
 use std::collections::HashMap;
+#[cfg(feature = "grpc")]
 use std::collections::hash_map::Entry;
 use std::sync::Arc;
 use thiserror::Error;
 use time::OffsetDateTime;
-use tracing::{error, info, warn};
+use tracing::warn;
+#[cfg(feature = "grpc")]
+use tracing::{error, info};
 use x509_parser::certificate::X509Certificate;
 
+#[cfg(feature = "grpc")]
 mod pb {
     tonic::include_proto!("_");
 }
@@ -129,6 +139,7 @@ struct SingleSvid {
     soonest_expiration: Option<OffsetDateTime>,
 }
 
+#[cfg(feature = "grpc")]
 impl TryFrom<(pb::X509svid, &'_ CryptoProvider)> for SingleSvid {
     type Error = SpiffeError;
 
@@ -349,6 +360,7 @@ impl TlsConfigInstance for SpiffeConfig {
     }
 }
 
+#[cfg(feature = "grpc")]
 impl TryFrom<(pb::X509svidResponse, &'_ CryptoProvider)> for SpiffeConfig {
     type Error = SpiffeError;
 
@@ -448,6 +460,7 @@ impl TryFrom<(pb::X509svidResponse, &'_ CryptoProvider)> for SpiffeConfig {
     }
 }
 
+#[cfg(feature = "grpc")]
 fn grpc_client_defaults() -> GrpcClientResourceDefaults {
     let mut d = GrpcClientResourceDefaults::default();
     match std::env::var("SPIFFE_ENDPOINT_SOCKET") {
@@ -473,7 +486,7 @@ fn grpc_client_defaults() -> GrpcClientResourceDefaults {
 #[cfg(test)]
 struct SpiffeWorkloadApiClient;
 
-#[cfg(not(test))]
+#[cfg(all(not(test), feature = "grpc"))]
 #[derive(GrpcClient)]
 #[defaults(grpc_client_defaults())]
 #[no_propagate_health] // Okay to lose contact with the agent.
@@ -484,10 +497,18 @@ struct SpiffeWorkloadApiClient(
     >,
 );
 
+#[cfg(feature = "grpc")]
 #[derive(ResourceDependencies)]
 #[doc(hidden)]
 pub struct Dependencies {
     workload_api_client: Arc<SpiffeWorkloadApiClient>,
+    crypto_provider: Arc<comprehensive_tls::crypto_provider::RustlsCryptoProvider>,
+}
+
+#[cfg(not(feature = "grpc"))]
+#[derive(ResourceDependencies)]
+#[doc(hidden)]
+pub struct Dependencies {
     crypto_provider: Arc<comprehensive_tls::crypto_provider::RustlsCryptoProvider>,
 }
 
@@ -537,6 +558,7 @@ impl std::error::Error for NotEnabled {}
 /// [`comprehensive_tls::TlsConfig`]: https://docs.rs/comprehensive_tls/latest/comprehensive_tls/struct.TlsConfig.html
 pub struct SpiffeTlsProvider(LatestValueStream);
 
+#[cfg(feature = "grpc")]
 async fn handle_stream<S, E, B>(
     mut stream: S,
     writer: &mut comprehensive_tls::api::Writer<'_>,
@@ -565,6 +587,7 @@ async fn handle_stream<S, E, B>(
     }
 }
 
+#[cfg(feature = "grpc")]
 #[resource]
 #[export(dyn TlsConfigProvider)]
 impl Resource for SpiffeTlsProvider {
@@ -610,6 +633,19 @@ impl Resource for SpiffeTlsProvider {
             Err("Gave up on SPIFFE (should not happen)".into())
         });
         Ok(shared2)
+    }
+}
+
+#[cfg(not(feature = "grpc"))]
+#[resource]
+#[export(dyn TlsConfigProvider)]
+impl Resource for SpiffeTlsProvider {
+    fn new(
+        _d: Dependencies,
+        _a: Args,
+        _api: &mut AssemblyRuntime<'_>,
+    ) -> Result<Arc<Self>, NotEnabled> {
+        Err(NotEnabled)
     }
 }
 
